@@ -1,0 +1,15 @@
+# conda env create -f environment.yml && conda activate robotics_multiview
+name: robotics_multiview
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - ffmpeg
+  - py-opencv
+  - numpy
+  - pillow
+  - matplotlib-base   # only for its bundled DejaVu font, off macOS
+  - python-dotenv
+  - pip
+  - pip:
+      - openai>=1.40
