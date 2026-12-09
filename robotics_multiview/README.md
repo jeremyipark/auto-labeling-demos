@@ -12,7 +12,9 @@ the [VLM Run Gateway](https://www.vlm.run/gateway). The 16 s clip (4 × 240 fram
 **$0.42** in total.
 
 <p align="center">
-  <img src="readme_images/robotics_multiview_demo_thumbnail.jpg" width="600" alt="Four camera views in a 2x2 grid (overhead, low, left wrist, right wrist), each with colored masks and name tags on the robot arms, plate, bowl, cereal box, cups, bread, spoon and apple; a legend at the bottom shows which cameras see each class">
+  <img src="readme_images/robotics_multiview_demo_thumbnail.jpg" width="600" alt="Four camera views in a 2x2 grid (overhead, low, left wrist, right wrist), each with colored masks and name tags on the robot arms, plate, bowl, cereal box, cup, bread, spoon and apple, the left wrist holding the cereal box over a cup next to a spoon and the right wrist closing on the apple; a legend at the bottom shows which cameras see each class">
+  <br>
+  <sub>Data: <a href="https://huggingface.co/datasets/lerobot/FineART">FineART dataset</a> (CC BY 4.0)</sub>
 </p>
 
 <p align="center">
