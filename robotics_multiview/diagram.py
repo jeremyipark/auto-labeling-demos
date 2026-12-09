@@ -181,8 +181,9 @@ def main() -> None:
 html,body{{width:{WIDTH}px;height:{HEIGHT}px;background:#f6f7f9;color:#111827;overflow:hidden;
   font:16px/1.4 -apple-system,BlinkMacSystemFont,"Inter","Helvetica Neue",sans-serif}}
 .wrap{{height:100%;padding:0 28px;display:flex;flex-direction:column;justify-content:center;gap:96px}}
-.take{{text-align:center;font-size:58px;font-weight:900;letter-spacing:-.02em;line-height:1.1;white-space:nowrap}}
-.take .op{{color:#9ca3af;font-weight:700;margin:0 .45em}}
+.take{{display:grid;grid-template-columns:repeat(5,auto);justify-content:center;column-gap:56px;justify-items:center;align-items:center;font-size:58px;font-weight:900;letter-spacing:-.02em;line-height:1.1;white-space:nowrap}}
+.take .stack{{text-align:center}}
+.take .op{{color:#9ca3af;font-weight:700;font-size:88px;line-height:1}}
 .src{{position:absolute;right:28px;bottom:26px;font-weight:700;font-size:19px;color:#374151;
   background:#e5e7eb;border-radius:9px;padding:6px 13px}}
 h1{{font-size:72px;font-weight:900;letter-spacing:-.025em;line-height:1}}
@@ -219,7 +220,7 @@ h1{{font-size:72px;font-weight:900;letter-spacing:-.025em;line-height:1}}
 <style>{css}</style></head><body><div class="wrap">
 <h1>Auto-labeling for Robotics</h1>
 <div class="flow">{c1}{arrow}{c2}{arrow}{c3}</div>
-<div class="take"><span style="color:{COLORS[1]}">SAM segmentation</span><span class="op">+</span><span style="color:{COLORS[2]}">Qwen bbox</span><span class="op">→</span><span style="color:{COLORS[3]}">Updated SAM segmentation</span></div>
+<div class="take"><span class="stack" style="color:{COLORS[1]}">Initial SAM<br>segmentation</span><span class="op">+</span><span class="stack" style="color:{COLORS[2]}">Qwen bbox on<br>missed object</span><span class="op">→</span><span class="stack" style="color:{COLORS[3]}">Updated SAM<br>segmentation</span></div>
 </div><div class="src">FineART dataset</div></body></html>""")
     print(OUT_HTML)
     with tempfile.TemporaryDirectory() as profile:
