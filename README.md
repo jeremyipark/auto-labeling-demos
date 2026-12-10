@@ -5,6 +5,7 @@ Auto-labeling demos for physical AI.
 | Project | What it does | Key model |
 |---|---|---|
 | **[robotics_multiview](robotics_multiview/)** | Labels four time-synced robot cameras with one color per class. Qwen points SAM at objects one camera missed. | [`sam3.1`](https://vlm.run/gateway/models/facebook-sam3.1) + [`qwen3.8-27b`](https://vlm.run/gateway/models/qwen-qwen3.8-27b) |
+| **[robotics_action_labeling](robotics_action_labeling/)** | Discovers object and action vocabularies from BridgeData V2 episodes, then segments, names, and timeline-labels atomic robot actions. | [`sam3.1`](https://vlm.run/gateway/models/facebook-sam3.1) + [`qwen4-35b-a3b`](https://vlm.run/gateway/models/qwen-qwen4-35b-a3b) |
 
 <p align="center">
   <a href="robotics_multiview/"><img src="robotics_multiview/readme_images/flowchart.png" width="800" alt="Auto-labeling for Robotics in three steps on the low camera: 1, SAM 3.1 masks the scene but misses the cereal box behind the bowl; 2, Qwen draws a box where the cereal box is; 3, SAM masks the cereal box from that box"></a>

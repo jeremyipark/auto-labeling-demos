@@ -1,0 +1,17 @@
+# Project-specific rules only. Secrets, Python and OS noise are handled once at
+# the repo root; these paths are relative to this file, so they scope cleanly to
+# robotics_action_labeling/ and cannot reach another project's `data/`.
+
+# ── Media and run artifacts ──────────────────────────────────────────────────
+# No videos live in the repo. `data/input/` holds the BridgeData V2 clip you
+# download (see the README); `data/cache/` holds trimmed MP4s and cached gateway
+# responses, and `data/output/` the rendered video and actions.json. All of it is local.
+#
+# Ignored as a blanket rather than per subdirectory, so a clip dropped straight
+# into `data/` cannot be committed either. Git does not descend into an ignored
+# directory, which is why `data/input/` has to be re-admitted before its own
+# contents can be excluded and `.gitkeep` let back in.
+data/*
+!data/input/
+data/input/*
+!data/input/.gitkeep
