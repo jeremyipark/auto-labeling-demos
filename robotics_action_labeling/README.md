@@ -6,11 +6,11 @@ segment, name, and timeline-label the clip. A few rules are still written by han
 [Hand-written parts](#hand-written-parts)). Both
 [`sam3.1`](https://vlm.run/gateway/models/facebook-sam3.1) and
 [`qwen4-35b-a3b`](https://vlm.run/gateway/models/qwen-qwen4-35b-a3b) run through the
-[VLM Run Gateway](https://www.vlm.run/gateway), for **$0.020 per 15.2 s clip** (plus
+[VLM Run Gateway](https://www.vlm.run/gateway), for **$0.02 per 15.2 s clip** (plus
 $0.012 once to discover and consolidate the vocabulary across 6 episodes).
 
 <p align="center">
-  <img src="readme_images/thumbnail.png" width="600" alt="Action Labeling with Qwen 4 on BridgeData V2: segmented toy kitchen tabletop with masks and a full-width Action Timeline below; $0.020 for a 15.2 s video (masks and actions using SAM 3.1 + Qwen 4)">
+  <img src="readme_images/thumbnail.png" width="600" alt="Action Labeling with Qwen 4 on BridgeData V2: segmented toy kitchen tabletop with masks and a full-width Action Timeline below; $0.02 for a 15.2 s video (masks and actions using SAM 3.1 + Qwen 4)">
   <br>
   <sub>Data: <a href="https://rail-berkeley.github.io/bridgedata/">BridgeData V2</a> (CC BY 4.0), Walke et al., <a href="https://arxiv.org/abs/2308.12952">arXiv:2308.12952</a></sub>
 </p>
@@ -19,8 +19,9 @@ $0.012 once to discover and consolidate the vocabulary across 6 episodes).
 
 1. **Vocabulary discovery (`discover_vocab.py`)**: Qwen 4 watches multiple BridgeData V2
    episodes at 2.5 fps with no class names supplied, merges synonyms into canonical lists,
-   and keeps only objects and actions seen in at least 2 clips (filtering out single-clip
-   noise). The frozen vocabulary is written to `data/cache/vocab/frozen_vocab.json`.
+   and keeps only objects seen in at least 2 clips (filtering out single-clip noise). The
+   action list comes from a reviewed map (see [Hand-written parts](#hand-written-parts)). The
+   frozen vocabulary is written to `data/cache/vocab/frozen_vocab.json`.
 2. **Segmentation (`main.py`)**: SAM 3.1 tracks the frozen canonical objects at 5 fps.
 3. **Track naming (`main.py`)**: Qwen 4 labels every linked track from unoccluded crops
    using the frozen object vocabulary (majority vote across up to 9 crops per track).
@@ -44,7 +45,8 @@ Discovery doesn't use a hand-written class list, but these parts of the code do:
 - **Robot arm recognition.** `label_actions` and `ground_objects` find the arm by the words
   `arm`, `gripper`, and `robot` in the class name, so the arm is kept out of the labeler's
   object list.
-- **Mask colors.** `COLORS` in `main.py` gives fixed colors to the arm, croissant, bread,
+- **Mask colors.** `COLORS`, `PLATE_BGR` (medium green), `POT_BGR` (mid gray), and
+  `CROISSANT_BGR` (golden brown) in `main.py` fix the colors of the arm, croissant, bread,
   plate, pot, and stove.
 - **Consolidation examples.** The object-merge prompt in `discover_vocab.py` includes the
   example words `mug`, `coffee mug`, and `plate`.
@@ -52,7 +54,7 @@ Discovery doesn't use a hand-written class list, but these parts of the code do:
 - **Action list.** `REVIEWED_ACTION_MAP` in `discover_vocab.py` replaces Qwen's action merges:
   `move` is split out of `approach` and `lift`, and `push`, `close`, and `wait` are dropped.
   It's recorded in `frozen_vocab.json` under `action_review`.
-- **Thresholds.** At least 2 clips per class, up to 9 crops per track, 3 labeling passes
+- **Thresholds.** At least 2 clips per object, up to 9 crops per track, 3 labeling passes
   voted per 0.4 s slice, and a 0.5 s minimum step.
 - **Scene text.** The action prompt describes the scene as "a single robot arm working on a
   tabletop."

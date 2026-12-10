@@ -18,7 +18,7 @@ Auto-labeling demos for physical AI.
 ### Robotics Action Labeling
 
 <p align="center">
-  <a href="robotics_action_labeling/"><img src="robotics_action_labeling/readme_images/thumbnail.png" width="600" alt="Action Labeling with Qwen 4 on BridgeData V2: segmented toy kitchen tabletop with masks and a full-width Action Timeline below; $0.020 for a 15.2 s video (masks and actions using SAM 3.1 + Qwen 4)"></a>
+  <a href="robotics_action_labeling/"><img src="robotics_action_labeling/readme_images/thumbnail.png" width="600" alt="Action Labeling with Qwen 4 on BridgeData V2: segmented toy kitchen tabletop with masks and a full-width Action Timeline below; $0.02 for a 15.2 s video (masks and actions using SAM 3.1 + Qwen 4)"></a>
   <br>
   <sub>Data: <a href="https://rail-berkeley.github.io/bridgedata/">BridgeData V2</a> (CC BY 4.0), Walke et al., <a href="https://arxiv.org/abs/2308.12952">arXiv:2308.12952</a></sub>
 </p>

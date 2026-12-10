@@ -59,8 +59,12 @@ MIN_STEP_S = 0.5
 # Classes drawn in the clean render. Every discovered class is still segmented, labeled, and written
 # to the debug render; this only controls what the clean video shows.
 DISPLAY_CLASSES = {"robotic arm", "croissant", "bread", "green plate", "metal pot"}
-COLORS = {"arm": 0, "croissant": 4, "bread": 2, "plate": 3, "pot": 5, "stove": 6}
-POT_BGR = (130, 175, 45)  # emerald-teal, distinct from the lime-green plate
+COLORS = {"arm": 0, "bread": 2, "stove": 6}
+CROISSANT_BGR = (40, 110, 170)  # golden brown, matches the croissant
+PLATE_BGR = (60, 140, 30)  # medium green, matches the green plate
+POT_BGR = (128, 128, 128)  # mid gray, matches the metal pot
+STRONG_FILL_KEYS = ("plate", "pot")  # classes drawn with a stronger fill
+STRONG_FILL_ALPHA = 0.6
 
 NAME_PROMPT = (
     "This is a crop from a fixed camera watching a robot arm work on a tabletop. "
@@ -160,6 +164,10 @@ def load_frozen_vocab() -> dict:
 def obj_color(name: str) -> tuple:
     if "pot" in name:
         return POT_BGR
+    if "plate" in name:
+        return PLATE_BGR
+    if "croissant" in name:
+        return CROISSANT_BGR
     for key, idx in COLORS.items():
         if key in name:
             return al.PALETTE[idx % len(al.PALETTE)]
@@ -551,15 +559,21 @@ def ground_objects(steps: list[dict], A: dict, named: set[str], n: int, fps: flo
 def draw_masks(img: np.ndarray, dets: dict, fi: int, tw: int, th: int, colors: dict) -> np.ndarray:
     out = cv2.resize(img, (tw, th), interpolation=cv2.INTER_CUBIC)
     overlay, contours = out.copy(), []
+    solid = np.zeros(out.shape[:2], bool)
     for p in dets:
         for d in dets[p].get(fi, []):
             mk = cv2.resize(d["mask"].astype(np.float32), (tw, th), interpolation=cv2.INTER_LINEAR) > 0.5
             if not mk.any():
                 continue
             overlay[mk] = colors[p]
+            if any(k in p for k in STRONG_FILL_KEYS):
+                solid |= mk
             cnts, _ = cv2.findContours(mk.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             contours.append((p, cnts))
-    out = cv2.addWeighted(overlay, al.FILL_ALPHA, out, 1 - al.FILL_ALPHA, 0)
+    base = out
+    out = cv2.addWeighted(overlay, al.FILL_ALPHA, base, 1 - al.FILL_ALPHA, 0)
+    if solid.any():  # plate and pot get a stronger fill so they stand out from the light scene
+        out[solid] = (STRONG_FILL_ALPHA * overlay[solid] + (1 - STRONG_FILL_ALPHA) * base[solid]).astype(np.uint8)
     for p, cnts in contours:
         cv2.drawContours(out, cnts, -1, (255, 255, 255), 2, cv2.LINE_AA)
         cv2.drawContours(out, cnts, -1, colors[p], 1, cv2.LINE_AA)
@@ -586,7 +600,7 @@ def compose_frame(
     dr.text(((SIZE - (tr - tl)) // 2 - tl, 38), title, font=f_title, fill=(255, 255, 255, 255))
 
     total_cost = seg_cost + action_cost
-    subtitle = f"${total_cost:.3f} for a {dur:.1f} s video (masks and actions using SAM 3.1 + Qwen 4)"
+    subtitle = f"${total_cost:.2f} for a {dur:.1f} s video (masks and actions using SAM 3.1 + Qwen 4)"
     sl, _, sr, _ = dr.textbbox((0, 0), subtitle, font=f_sub_top)
     dr.text(((SIZE - (sr - sl)) // 2 - sl, 100), subtitle, font=f_sub_top, fill=(176, 182, 196, 255))
 
