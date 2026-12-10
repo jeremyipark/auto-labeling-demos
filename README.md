@@ -13,7 +13,7 @@ Auto-labeling demos for physical AI.
 ### Robotics Multi-View
 
 <p align="center">
-  <a href="robotics_multiview/"><img src="robotics_multiview/readme_images/robotics_multiview_demo_thumbnail.jpg" width="600" alt="Four camera views in a 2x2 grid (overhead, low, left wrist, right wrist), each with colored masks and name tags; the left wrist holds the cereal box over a cup next to a spoon, the right wrist closes on the apple; $0.42 total cost for the 16 s video using SAM 3.1 + Qwen3.8"></a>
+  <a href="robotics_multiview/"><img src="robotics_multiview/readme_images/robotics_multiview_demo_thumbnail.jpg" width="600" alt="Four camera views in a 2x2 grid (overhead, low, left wrist, right wrist), each with colored masks and name tags; the left wrist holds the cereal box over a cup next to a spoon, the right wrist closes on the apple; $0.61 for 64 s of video (4 cameras × 16 s) using SAM 3.1 + Qwen3.8"></a>
   <br>
   <sub>Dataset: <a href="https://huggingface.co/datasets/lerobot/FineART">FineART dataset</a> (CC BY 4.0)</sub>
 </p>

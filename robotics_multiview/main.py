@@ -1,7 +1,7 @@
 """Auto-label four time-synced robot cameras with SAM 3.1 + Qwen, one colour per class in every view.
 
     python main.py                      # download the clips if missing, label, render the 2x2 video
-    python main.py --stills 0,120,239   # PNG previews in data/output/stills instead of the video
+    python main.py --stills 0,240,479   # PNG previews of these frames instead of the video
     python main.py --fresh              # ignore cached gateway replies
 
 FineART (lerobot/FineART, LeRobot v3) records cam_high, cam_low, cam_left_wrist and
@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import subprocess
+from datetime import datetime
 
 import cv2
 import numpy as np
@@ -25,13 +26,17 @@ from src import autolabel as al
 
 # One FineART episode file (breakfast table), the same file index in each camera's folder.
 HF = "https://huggingface.co/datasets/lerobot/FineART/resolve/main/videos/observation.images.{cam}/chunk-029/file-919.mp4"
-# Seconds 22-38 at 15 fps; the model sees 640 px. The apple is ~25 px from overhead, so there
+# Seconds 22-38 at the source's 30 fps; the model sees 640 px. The apple is ~25 px from overhead, so there
 # it's tracked on a grid of overlapping tiles over the table, each upscaled 4x (run_zoom).
-BASE = dict(trim=(22, 38), fps=15, infer=640,
+# passes=2: SAM tracks the even and the odd frames as two 15 fps clips (see pass_plan).
+BASE = dict(trim=(22, 38), fps=30, passes=2, infer=640,
             zoom={"red fruit": dict(region=(0.15, 0.2, 0.85, 1.0), grid=(3, 2), scale=4, single=True)})
+# Replies are cached per frame rate: frame i at 15 fps is not frame i at 30 fps.
+al.CACHE = al.CACHE / f"{BASE['fps']}fps"
+al.PREP = al.CACHE / "prepared"
 # Each class, and the words SAM 3.1 is asked with: a match on any of them counts. Wording
-# matters per camera: "robot arm" finds the arm in 0 of 240 left-wrist frames, "robotic arm"
-# in 63; "glass" finds the glass in 216, "cup" in 87. "claw" and "gripper" find nothing anywhere.
+# matters per camera (at 15 fps): "robot arm" found the arm in 0 of 240 left-wrist frames,
+# "robotic arm" in 63; "glass" found the glass in 216, "cup" in 87. "claw" and "gripper" find nothing.
 CLASSES = {
     "robot arm": ["robot arm", "robotic arm", "black robot arm"],
     "toaster": ["toaster", "silver toaster"],
@@ -45,10 +50,10 @@ CLASSES = {
 }
 PROMPTS = list(CLASSES)                        # drawn back to front, big things first
 NAMES: dict[str, str] = {}
-COLORS = {"robot arm": 0, "toaster": 9, "plate": 2, "bowl": 3, "cereal box": 8, "cup": 6, "bread": 5,
+COLORS = {"robot arm": 0, "toaster": 9, "plate": 2, "bowl": 3, "cereal box": 8, "cup": 6, "bread": 10,
           "spoon": 1, "apple": 4}
 
-# id, raw file, label on the tile. Same trim and fps as the posted overhead clip.
+# id, raw file, label on the tile.
 VIEWS = [
     ("fineart_breakfast", "fineart_breakfast_high.mp4", "Overhead"),
     ("fineart_breakfast_low", "fineart_breakfast_low.mp4", "Low"),
@@ -116,7 +121,9 @@ def merge_variants(raw: dict, n: int) -> dict:
 # into another; instead, on keyframes, a VLM is told which objects the other cameras see and
 # boxes the ones visible here, and SAM 3.1 looks for each by name in a zoomed crop of its box.
 
-FILL_EVERY = 5          # keyframe step (3 Hz at 15 fps); a filled mask covers +-2 frames
+FILL_EVERY = BASE["fps"] // 3     # keyframe step (3 Hz); a filled mask covers the frames around it
+HALF = FILL_EVERY // 2
+span = lambda f, n: range(max(0, f - HALF), min(n, f - HALF + FILL_EVERY))
 GROUND_MODEL = "qwen/qwen3.8-27b"
 GROUND_PROMPT = (
     "This is a frame from the {view} camera of a two-armed robot setting a breakfast table. "
@@ -337,7 +344,7 @@ def cross_view_fill(runs: list, key: str, fresh: bool) -> float:
     from openai import OpenAI
     client = OpenAI(base_url=al.GATEWAY, api_key=key, timeout=600, max_retries=8)
     n = min(len(r[1]) for r in runs)
-    seen_any = lambda cls, f: any(r[2][cls].get(g) for r in runs for g in range(max(0, f - 2), min(n, f + 3)))
+    seen_any = lambda cls, f: any(r[2][cls].get(g) for r in runs for g in span(f, n))
     vocab = [cls for cls in CLASSES if any(r[2][cls] for r in runs)]
     jobs = []
     for vi, (label, frames, dets, _) in enumerate(runs):
@@ -457,7 +464,7 @@ def cross_view_fill(runs: list, key: str, fresh: bool) -> float:
             if not near(m, support):
                 lone += 1
                 continue
-            for g in range(max(0, f - 2), min(n, f + 3)):
+            for g in span(f, n):
                 if not dets[cls].get(g):
                     dets[cls].setdefault(g, []).append(dict(score=score, mask=m, filled=True))
                     added += 1
@@ -465,6 +472,47 @@ def cross_view_fill(runs: list, key: str, fresh: bool) -> float:
     print(f"  cross-view fill: {len(jobs)} keyframe asks, {added} frame-masks added, "
           f"{lone} one-keyframe finds dropped, {renamed} renamed by the VLM and dropped, ${total:.3f}")
     return total
+
+
+def smooth_passes(runs: list, min_px: int = 150) -> None:
+    """With passes=2 the even and odd frames come from separate SAM calls, and they can
+    disagree: one pass covers the whole robot arm, the other half of it, so the mask and its
+    tag jump every other frame. Each frame gets the union of its masks and its two neighbors'
+    (one from each pass; nothing moves far in 1/30 s), split back into separate objects where
+    no single SAM mask joins them, so both passes show the same thing. A one-frame gap is filled along the way."""
+    for _, frames, dets, _ in runs:
+        n = len(frames)
+        for cls in CLASSES:
+            d, out = dets[cls], {}
+            for f in range(n):
+                near = [x for g in (f - 1, f, f + 1) for x in d.get(g, []) if x["mask"] is not None]
+                if not d.get(f) and not (d.get(f - 1) and d.get(f + 1)):
+                    continue                    # absent here: don't stretch an object's ends
+                if not near:
+                    out[f] = d.get(f, [])
+                    continue
+                union = np.logical_or.reduce([x["mask"] for x in near]).astype(np.uint8)
+                k, lab, st, _ = cv2.connectedComponentsWithStats(union, connectivity=8)
+                keep = [j for j in range(1, k) if st[j, cv2.CC_STAT_AREA] >= min_px]
+                # Pieces of one SAM mask stay one object: an arm passing over the cereal box
+                # cuts it in two, and that's still one box with one tag.
+                group = {j: j for j in keep}
+                def root(j):
+                    while group[j] != j:
+                        j = group[j]
+                    return j
+                for x in near:
+                    hit = [j for j in keep if (x["mask"] & (lab == j)).any()]
+                    for j in hit[1:]:
+                        group[root(j)] = root(hit[0])
+                score = max(x["score"] for x in near)
+                out[f] = []
+                for r in sorted({root(j) for j in keep}):
+                    m = np.isin(lab, [j for j in keep if root(j) == r])
+                    ys, xs = np.nonzero(m)
+                    out[f].append(dict(score=score, mask=m, track=("smooth", cls),
+                                       box=(xs.min(), ys.min(), xs.max() + 1, ys.max() + 1)))
+            dets[cls] = out
 
 
 def draw_tile(img: np.ndarray, dets: dict, i: int, tw: int, th: int, colors: dict) -> tuple[np.ndarray, list]:
@@ -505,6 +553,8 @@ def main():
         runs.append((label, frames, merge_variants(raw, len(frames)), stats))
         raws.append(raw)
     fill_cost = verify_tracks(runs, raws, key) + cross_view_fill(runs, key, a.fresh)
+    if BASE.get("passes", 1) > 1:
+        smooth_passes(runs)
     n = min(len(r[1]) for r in runs)
     print(f"  frames per view: {[len(r[1]) for r in runs]} -> {n}")
     cost = sum(r[3]["cost"] for r in runs) + fill_cost
@@ -521,15 +571,16 @@ def main():
     f_title, f_sub, f_view, f_tag, f_leg = al.font(54), al.font(28, bold=False), al.font(22), al.font(17), al.font(21)
     base = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 255))
     bd = ImageDraw.Draw(base)
-    sub = f"${cost:.2f} total cost for {n / fps:g}s video (4 cameras) using SAM 3.1 + Qwen3.8"
+    sub = f"${cost:.2f} for {len(runs) * n / fps:g}s of video ({len(runs)} cameras × {n / fps:g}s) using SAM 3.1 + Qwen3.8"
     l, t, r, b = bd.textbbox((0, 0), TITLE, font=f_title)
     l2, t2, r2, b2 = bd.textbbox((0, 0), sub, font=f_sub)
     ty = (gy - ((b - t) + 16 + (b2 - t2))) // 2 + TITLE_DY   # centred above the grid, then nudged down
     bd.text(((SIZE - (r - l)) // 2 - l, ty - t), TITLE, font=f_title, fill=(255, 255, 255, 255))
     bd.text(((SIZE - (r2 - l2)) // 2 - l2, ty + (b - t) + 16 - t2), sub, font=f_sub, fill=(190, 196, 208, 255))
 
-    al.OUT.mkdir(parents=True, exist_ok=True)
-    out = al.OUT / "fineart_breakfast_multiview_sam31_autolabel.mp4"
+    run_dir = al.OUT / f"{datetime.now():%Y%m%d-%H%M%S}-multiview"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    out = run_dir / "fineart_breakfast_multiview_sam31_autolabel.mp4"
     proc = None if a.stills else subprocess.Popen(
         ["ffmpeg", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{SIZE}x{SIZE}",
          "-r", str(fps), "-i", "-", "-c:v", "libx264", "-crf", "17", "-preset", "slow", "-pix_fmt", "yuv420p",
@@ -593,8 +644,7 @@ def main():
             y += ph + 8
         frame = Image.alpha_composite(canvas, layer).convert("RGB")
         if proc is None:
-            al.PEEK.mkdir(parents=True, exist_ok=True)
-            frame.save(al.PEEK / f"fineart_multiview_still_{i:03d}.png")
+            frame.save(run_dir / f"still_{i:03d}.png")
             continue
         proc.stdin.write(cv2.cvtColor(np.asarray(frame), cv2.COLOR_RGB2BGR).tobytes())
     if proc:
@@ -602,7 +652,7 @@ def main():
         proc.wait()
         print(f"  → {out}")
     else:
-        print(f"  → stills in {al.PEEK}")
+        print(f"  → stills in {run_dir}")
 
 
 if __name__ == "__main__":

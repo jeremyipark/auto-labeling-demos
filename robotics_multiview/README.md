@@ -4,7 +4,7 @@ Auto-labels four time-synced cameras on a two-armed robot, with one color per cl
 all views. When one camera misses an object the others see, Qwen boxes it and SAM masks it
 again. Runs on [`sam3.1`](https://vlm.run/gateway/models/facebook-sam3.1) and
 [`qwen3.8-27b`](https://vlm.run/gateway/models/qwen-qwen3.8-27b) through the
-[VLM Run Gateway](https://www.vlm.run/gateway), for $0.42 per 16 s clip.
+[VLM Run Gateway](https://www.vlm.run/gateway), for $0.61 per 64 s of video (4 cameras × 16 s).
 
 <p align="center">
   <img src="readme_images/robotics_multiview_demo_thumbnail.jpg" width="600" alt="Four camera views in a 2x2 grid (overhead, low, left wrist, right wrist), each with colored masks and name tags on the robot arms, plate, bowl, cereal box, cup, bread, spoon and apple, the left wrist holding the cereal box over a cup next to a spoon and the right wrist closing on the apple; a legend at the bottom shows which cameras see each class">

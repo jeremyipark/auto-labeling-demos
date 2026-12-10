@@ -1,6 +1,6 @@
 """The cross-view fill as one picture, from one frame of the 4-camera run.
 
-    python diagram.py      # -> data/output/diagram_low_030.html and .png (1920x1080)
+    python diagram.py      # -> data/output/<timestamp>-flowchart/diagram_low_060.png (1920x1080)
 
 1. SAM 3.1 on this camera alone. 2. Qwen's boxes for what the other cameras see and this one
 has no mask for. 3. The final labels. Everything comes from main.py's cache: run that first.
@@ -15,6 +15,7 @@ import copy
 import io
 import subprocess
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 import cv2
@@ -24,7 +25,7 @@ from PIL import Image, ImageDraw
 from src import autolabel as al
 import main as mv
 
-VIEW, FRAME, CROP = 1, 30, "0.3,0,1,0.7"   # low camera, frame 30: SAM misses the cereal box behind the bowl
+VIEW, FRAME, CROP = 1, 60, "0.3,0,1,0.7"   # low camera, 2 s in: SAM misses the cereal box behind the bowl
 OUT = al.OUT
 CHROME = __import__("os").getenv("CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 WIDTH, HEIGHT = 1920, 1080
@@ -114,7 +115,7 @@ def main() -> None:
     import argparse
     ap = argparse.ArgumentParser()
     ap.add_argument("--view", type=int, default=VIEW, help="0 overhead, 1 low, 2 left wrist, 3 right wrist")
-    ap.add_argument("--frame", type=int, default=FRAME, help="a keyframe (multiple of 5) where the fill added something")
+    ap.add_argument("--frame", type=int, default=FRAME, help="a keyframe (a multiple of main.FILL_EVERY) where the fill added something")
     ap.add_argument("--crop", default=CROP, help="x0,y0,x1,y1 (0-1) to zoom in on, e.g. the table")
     ap.add_argument("--thumbs", action="store_true",
                     help="also show other cameras' SAM masks of the added class (matched by name only, "
@@ -122,8 +123,9 @@ def main() -> None:
     a = ap.parse_args()
     view, f = a.view, a.frame
     stem = f"diagram_{mv.VIEWS[view][2].lower().replace(' ', '_')}_{f:03d}"
-    OUT.mkdir(parents=True, exist_ok=True)
-    OUT_HTML, OUT_PNG = OUT / f"{stem}.html", OUT / f"{stem}.png"
+    run_dir = OUT / f"{datetime.now():%Y%m%d-%H%M%S}-flowchart"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    OUT_HTML, OUT_PNG = run_dir / f"{stem}.html", run_dir / f"{stem}.png"
     key = al.api_key()
     runs, raws = [], []
     with contextlib.redirect_stdout(io.StringIO()):
@@ -136,6 +138,8 @@ def main() -> None:
         before = copy.deepcopy([r[2] for r in runs])
         vocab = [c for c in mv.CLASSES if any(r[2][c] for r in runs)]   # as cross_view_fill asks Qwen
         mv.cross_view_fill(runs, key, False)
+        if mv.BASE.get("passes", 1) > 1:
+            mv.smooth_passes(runs)
     label, frames, after, _ = runs[view]
     img = frames[f]
     if a.crop:                     # zoom: crop the frame and every mask at f the same way

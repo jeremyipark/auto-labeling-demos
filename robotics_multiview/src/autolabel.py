@@ -25,7 +25,6 @@ RAW = HERE / "data" / "input"
 CACHE = HERE / "data" / "cache"
 PREP = CACHE / "prepared"
 OUT = HERE / "data" / "output"
-PEEK = OUT / "stills"
 
 GATEWAY = "https://gateway.vlm.run/v1/openai"
 MODEL = "facebook/sam3.1"
@@ -35,7 +34,8 @@ FILL_ALPHA = 0.42
 
 # BGR, saturated enough to read on busy scenes.
 PALETTE = [(246, 130, 59), (94, 197, 34), (11, 158, 245), (153, 72, 236), (68, 68, 239),
-           (212, 182, 6), (60, 220, 250), (22, 204, 132), (247, 85, 168), (241, 102, 99)]
+           (212, 182, 6), (60, 220, 250), (22, 204, 132), (247, 85, 168), (241, 102, 99),
+           (14, 64, 146)]   # BGR (Tailwind 500s); the last is amber-800, a toast brown
 
 FONT_MAC = "/System/Library/Fonts/Avenir Next.ttc"   # bold is face 0, medium face 5
 
@@ -145,7 +145,9 @@ def drop_specks(mask: np.ndarray) -> np.ndarray | None:
     return np.isin(lab, keep)
 
 
-def decode(payload: dict, offset: int, w: int, h: int) -> dict[int, list[dict]]:
+def decode(payload: dict, offset: int, w: int, h: int, passes: int = 1, phase: int = 0) -> dict[int, list[dict]]:
+    """Masks per frame of the clip. With passes > 1 the call saw every passes-th frame from
+    *phase*, so its frame i is clip frame phase + passes * (offset + i)."""
     content = payload.get("content") or {}
     items, frames = content.get("items") or [], content.get("frames") or []
     lmaps = {int(f["frame_id"]): f.get("mask") for f in frames}
@@ -195,44 +197,71 @@ def decode(payload: dict, offset: int, w: int, h: int) -> dict[int, list[dict]]:
                         used = int(v)
         if mask is not None:
             mask = drop_specks(mask)
-        out.setdefault(fid + offset, []).append(dict(
-            score=score, mask=mask, track=(offset, used),
+        key_ = fid + offset if passes == 1 else phase + passes * (fid + offset)
+        out.setdefault(key_, []).append(dict(
+            score=score, mask=mask, track=(offset, used) if passes == 1 else (f"{phase}/{offset}", used),
             box=(x * w, y * h, (x + bw) * w, (y + bh) * h)))
     return out
 
 
-def run_sam(cid: str, c: dict, mp4: Path, n: int, w: int, h: int, key: str, fresh: bool,
-            plan: list[tuple[int, int]] | None = None):
-    plan = plan or segments(n)
-    fps = c["fps"]
-    jobs = []
-    for start, length in plan:
-        seg = CACHE / f"{cid}.seg{start}_{length}.mp4"
-        if not seg.is_file():
-            CACHE.mkdir(parents=True, exist_ok=True)
-            ffmpeg("-i", str(mp4), "-vf", f"select='between(n,{start},{start + length - 1})',setpts=N/{fps}/TB",
-                   "-r", str(fps), "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-an", str(seg))
-        for p in c["prompts"]:
-            k = hashlib.sha256(f"{cid}|{p}|{start}|{length}|{seg.stat().st_size}".encode()).hexdigest()[:12]
-            jobs.append((p, start, seg, CACHE / f"{cid}.{p.replace(' ', '_')}.{k}.json"))
+def pass_plan(n: int, passes: int) -> list[tuple[int, int, int]]:
+    """(phase, start, length) per SAM call. passes=2 tracks the even frames and the odd frames
+    as two clips at half the frame rate: each call still spans 128 frames, but of twice the
+    time, so the tracker starts over half as often (a fresh call can take seconds to pick an
+    object up)."""
+    return [(ph, s, l) for ph in range(passes) for s, l in segments(len(range(ph, n, passes)))]
+
+
+def cut(src: Path, dst: Path, fps: float, passes: int, phase: int, start: int, length: int) -> Path:
+    """One SAM call's clip: frames start..start+length-1 of pass *phase*."""
+    if not dst.is_file():
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        sel = (f"between(n,{start},{start + length - 1})" if passes == 1 else
+               f"eq(mod(n,{passes}),{phase})*between(floor(n/{passes}),{start},{start + length - 1})")
+        ffmpeg("-i", str(src), "-vf", f"select='{sel}',setpts=N/{fps / passes}/TB",
+               "-r", str(fps / passes), "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-an", str(dst))
+    return dst
+
+
+def track_split(key: str, cid: str, mp4: Path, p: str, fps: float, P: int, ph: int, start: int,
+                length: int, fresh: bool) -> list[tuple[int, dict]]:
+    """One SAM call over frames start..start+length-1 of pass *ph*, cached: [(start, payload)].
+    If the gateway keeps failing on it, the clip is split in half and each half tried on its
+    own: a 30-frame call has failed with 502 every time while both its 15-frame halves worked."""
+    tag = "" if P == 1 else f".p{ph}of{P}"
+    seg = cut(mp4, CACHE / f"{cid}{tag}.seg{start}_{length}.mp4", fps, P, ph, start, length)
+    k = hashlib.sha256(f"{cid}|{p}|{start}|{length}|{seg.stat().st_size}{tag}".encode()).hexdigest()[:12]
+    try:
+        return [(start, track(key, seg, p, CACHE / f"{cid}.{p.replace(' ', '_')}.{k}.json", fresh, fps / P))]
+    except Exception as e:
+        if length < 16:
+            print(f"  ! {p} @ pass {ph}, frames {start}-{start + length - 1}: {e}")
+            return []
+        half = length // 2
+        return (track_split(key, cid, mp4, p, fps, P, ph, start, half, fresh)
+                + track_split(key, cid, mp4, p, fps, P, ph, start + half, length - half, fresh))
+
+
+def run_sam(cid: str, c: dict, mp4: Path, n: int, w: int, h: int, key: str, fresh: bool):
+    fps, P = c["fps"], c.get("passes", 1)
+    plan = pass_plan(n, P)
+    jobs = [(p, ph, start, length) for ph, start, length in plan for p in c["prompts"]]
     print(f"  {len(jobs)} SAM calls ({len(c['prompts'])} prompts × {len(plan)} segments)")
     dets: dict[str, dict[int, list[dict]]] = {p: {} for p in c["prompts"]}
     cost, fresh_calls = 0.0, 0
     stats_file = CACHE / f"{cid}.stats.json"
     t0 = time.perf_counter()
     with ThreadPoolExecutor(max_workers=8) as ex:
-        futs = {ex.submit(track, key, seg, p, cache, fresh, fps): (p, start) for p, start, seg, cache in jobs}
+        futs = {ex.submit(track_split, key, cid, mp4, p, fps, P, ph, start, length, fresh): (p, ph)
+                for p, ph, start, length in jobs}
         for f in as_completed(futs):
-            p, start = futs[f]
-            try:
-                payload = f.result()
-            except Exception as e:  # keep going; one bad prompt shouldn't sink the clip
-                print(f"  ! {p} @ {start}: {e}")
-                continue
-            cost += float((payload.get("_usage") or {}).get("cost") or 0)
-            fresh_calls += int(payload.pop("_fresh", False))
-            for fid, ds in decode(payload, start, w, h).items():
-                dets[p].setdefault(fid, []).extend(ds)
+            p, ph = futs[f]
+            parts = f.result()             # [] only if even the shortest pieces failed
+            fresh_calls += bool(parts) and all(pl.pop("_fresh", False) for _, pl in parts)
+            for start, payload in parts:
+                cost += float((payload.get("_usage") or {}).get("cost") or 0)
+                for fid, ds in decode(payload, start, w, h, P, ph).items():
+                    dets[p].setdefault(fid, []).extend(ds)
     counts = {p: max((len(v) for v in d.values()), default=0) for p, d in dets.items()}
     # Labeling time = wall clock for every SAM call on the clip (run 8 at a time). Only a run
     # that actually called the gateway for all of them measures it; otherwise reuse the record.
@@ -262,31 +291,30 @@ def run_zoom(cid: str, c: dict, prompt: str, cfg: dict, mp4: Path, n: int, w: in
             x = int(rx0 * w + i * tw * (1 - ov)) // 2 * 2
             y = int(ry0 * h + j * th * (1 - ov)) // 2 * 2
             tiles.append((min(x, w - tw), min(y, h - th)))
-    fps, plan, jobs = c["fps"], segments(n), []
+    fps, P, jobs = c["fps"], c.get("passes", 1), []
+    plan = pass_plan(n, P)
     for t, (x, y) in enumerate(tiles):
         tile = PREP / f"{cid}.zoom{t}.mp4"
         if not tile.is_file():
             ffmpeg("-i", str(mp4), "-vf", f"crop={tw}:{th}:{x}:{y},scale={tw * sc}:{th * sc}:flags=lanczos",
                    "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-an", str(tile))
-        for start, length in plan:
-            seg = CACHE / f"{cid}.zoom{t}.seg{start}_{length}.mp4"
-            if not seg.is_file():
-                ffmpeg("-i", str(tile), "-vf", f"select='between(n,{start},{start + length - 1})',setpts=N/{fps}/TB",
-                       "-r", str(fps), "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-an", str(seg))
-            k = hashlib.sha256(f"{cid}|{prompt}|zoom{t}|{start}|{length}|{seg.stat().st_size}".encode()).hexdigest()[:12]
-            jobs.append((t, start, seg, CACHE / f"{cid}.zoom.{prompt.replace(' ', '_')}.{k}.json"))
+        for ph, start, length in plan:
+            tag = "" if P == 1 else f".p{ph}of{P}"
+            seg = cut(tile, CACHE / f"{cid}.zoom{t}{tag}.seg{start}_{length}.mp4", fps, P, ph, start, length)
+            k = hashlib.sha256(f"{cid}|{prompt}|zoom{t}|{start}|{length}|{seg.stat().st_size}{tag}".encode()).hexdigest()[:12]
+            jobs.append((t, (ph, start), seg, CACHE / f"{cid}.zoom.{prompt.replace(' ', '_')}.{k}.json"))
     print(f"  {len(jobs)} SAM calls for '{prompt}' ({len(tiles)} tiles x {sc} zoom × {len(plan)} segments)")
     out: dict[int, list[dict]] = {}
     cost, fresh_calls, t0 = 0.0, 0, time.perf_counter()
     with ThreadPoolExecutor(max_workers=8) as ex:
-        futs = {ex.submit(track, key, seg, prompt, cache, fresh, fps): (t, start) for t, start, seg, cache in jobs}
+        futs = {ex.submit(track, key, seg, prompt, cache, fresh, fps / P): (t, start) for t, start, seg, cache in jobs}
         for f in as_completed(futs):
-            t, start = futs[f]
+            t, (ph, start) = futs[f]
             payload = f.result()
             cost += float((payload.get("_usage") or {}).get("cost") or 0)
             fresh_calls += int(payload.pop("_fresh", False))
             x, y = tiles[t]
-            for fid, ds in decode(payload, start, tw * sc, th * sc).items():
+            for fid, ds in decode(payload, start, tw * sc, th * sc, P, ph).items():
                 for d in ds:
                     small = cv2.resize(d["mask"].astype(np.uint8), (tw, th), interpolation=cv2.INTER_AREA) > 0
                     if not small.any():
